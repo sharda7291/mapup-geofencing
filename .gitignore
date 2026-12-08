@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Node dependencies
+node_modules/
+frontend/node_modules/
+
+# Build files
+frontend/dist/
+
+# Environment variables
+.env
+.env.*
+
+# Go build files
+backend/*.exe
+backend/*.out

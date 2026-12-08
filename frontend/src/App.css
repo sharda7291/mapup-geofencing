@@ -1,0 +1,41 @@
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f5f7fa;
+}
+
+.logo {
+  color: white;
+  font-size: 24px;
+  font-weight: bold;
+  text-align: center;
+  padding: 24px 10px;
+  letter-spacing: 2px;
+}
+
+.top-header {
+  background: white;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+}
+
+.dashboard-content {
+  padding: 24px;
+}
+
+.section-card {
+  margin-top: 24px;
+}
+
+.map-placeholder {
+  height: 350px;
+  background: #e9eef3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #667085;
+  border-radius: 8px;
+}
