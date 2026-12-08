@@ -46,7 +46,7 @@ function App() {
   const [liveStatus, setLiveStatus] = useState("Connecting...");
 
   useEffect(() => {
-  const socket = new WebSocket("ws://localhost:8080/ws/alerts");
+  const socket = new WebSocket("wss://mapup-geofencing-backend-fphg.onrender.com/ws/alerts");
 
   socket.onopen = () => {
     console.log("WebSocket connected");
@@ -141,7 +141,7 @@ socket.onmessage = async (event) => {
 
   const registerVehicle = async (values) => {
   try {
-    const response = await fetch("http://localhost:8080/vehicles", {
+    const response = await fetch("https://mapup-geofencing-backend-fphg.onrender.com/vehicles", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -163,7 +163,7 @@ socket.onmessage = async (event) => {
 };
 const updateVehicleLocation = async (values) => {
   try {
-    const response = await fetch("http://localhost:8080/vehicles/location", {
+    const response = await fetch("https://mapup-geofencing-backend-fphg.onrender.com/vehicles/location", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -195,7 +195,7 @@ const createGeofence = async (values) => {
       [Number(values.latitude1), Number(values.longitude1)],
     ];
 
-    const response = await fetch("http://localhost:8080/geofences", {
+    const response = await fetch("https://mapup-geofencing-backend-fphg.onrender.com/geofences", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -223,7 +223,7 @@ const createGeofence = async (values) => {
 
 const configureAlert = async (values) => {
   try {
-    const response = await fetch("http://localhost:8080/alerts/configure", {
+    const response = await fetch("https://mapup-geofencing-backend-fphg.onrender.com/alerts/configure", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -262,7 +262,7 @@ const filterViolations = async () => {
     }
 
     const response = await fetch(
-      `http://localhost:8080/violations/history?${params.toString()}`
+      `https://mapup-geofencing-backend-fphg.onrender.com/violations/history?${params.toString()}`
     );
 
     if (!response.ok) {

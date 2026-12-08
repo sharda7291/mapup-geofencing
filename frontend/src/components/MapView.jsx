@@ -22,8 +22,8 @@ useEffect(() => {
   async function loadMapData() {
     try {
       const [geoResponse, locationResponse] = await Promise.all([
-        fetch("http://localhost:8080/geofences"),
-        fetch("http://localhost:8080/vehicles/locations"),
+        fetch("https://mapup-geofencing-backend-fphg.onrender.com/geofences"),
+        fetch("https://mapup-geofencing-backend-fphg.onrender.com/vehicles/locations"),
       ]);
 
       if (!geoResponse.ok || !locationResponse.ok) {

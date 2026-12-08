@@ -1,5 +1,5 @@
 
-const API_URL = "http://localhost:8080";
+const API_URL = "https://mapup-geofencing-backend-fphg.onrender.com";
 
 export async function getGeofences() {
   const response = await fetch(`${API_URL}/geofences`);
