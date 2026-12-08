@@ -1,15 +1,42 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+	_ "github.com/lib/pq"
 )
+
+var db *sql.DB
+
+func connectDatabase() {
+	var err error
+
+	connectionString := os.Getenv("DATABASE_URL")
+
+	if connectionString == "" {
+		connectionString = "host=localhost port=5432 user=sharda_arizonatools dbname=mapup_geofencing sslmode=disable"
+	}
+
+	db, err = sql.Open("postgres", connectionString)
+	if err != nil {
+		panic(err)
+	}
+
+	err = db.Ping()
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println("PostgreSQL connected successfully!")
+}
 
 // Geofence represents one geofence record
 type Geofence struct {
@@ -63,6 +90,30 @@ func createGeofence(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Save only valid geofences
+	// geofences = append(geofences, geofence)
+	// Convert coordinates into JSON for PostgreSQL
+	coordinatesJSON, err := json.Marshal(geofence.Coordinates)
+	if err != nil {
+		http.Error(w, "Failed to process coordinates", http.StatusInternalServerError)
+		return
+	}
+
+	// Save geofence in PostgreSQL
+	_, err = db.Exec(
+		`INSERT INTO geofences (id, name, category, coordinates)
+     VALUES ($1, $2, $3, $4)`,
+		geofence.ID,
+		geofence.Name,
+		geofence.Category,
+		string(coordinatesJSON),
+	)
+
+	if err != nil {
+		http.Error(w, "Failed to save geofence: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Keep in memory for geofence detection
 	geofences = append(geofences, geofence)
 
 	// if !validateGeofence(geofence) {
@@ -85,40 +136,59 @@ func createGeofence(w http.ResponseWriter, r *http.Request) {
 
 // GET /geofences
 func getGeofences(w http.ResponseWriter, r *http.Request) {
-
-	// Start measuring execution time
 	start := time.Now()
 
-	// Accept only GET requests
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	rows, err := db.Query(
+		`SELECT id, name, category, coordinates FROM geofences`,
+	)
+	if err != nil {
+		http.Error(w, "Failed to fetch geofences", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	var result []Geofence
+
+	for rows.Next() {
+		var geofence Geofence
+		var coordinatesJSON []byte
+
+		err := rows.Scan(
+			&geofence.ID,
+			&geofence.Name,
+			&geofence.Category,
+			&coordinatesJSON,
+		)
+		if err != nil {
+			http.Error(w, "Failed to read geofence", http.StatusInternalServerError)
+			return
+		}
+
+		err = json.Unmarshal(coordinatesJSON, &geofence.Coordinates)
+		if err != nil {
+			http.Error(w, "Failed to decode coordinates", http.StatusInternalServerError)
+			return
+		}
+
+		result = append(result, geofence)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read geofences", http.StatusInternalServerError)
 		return
 	}
 
-	// Sample geofence data
-	// geofences := []Geofence{
-	// 	{
-	// 		ID:       "geo_123",
-	// 		Name:     "Airport Restricted Zone",
-	// 		Category: "restricted_zone",
-	// 	},
-	// }
-
-	// Retrieve saved geofences
-
-	// Calculate execution time in nanoseconds
-	elapsed := time.Since(start).Nanoseconds()
-
-	// Prepare JSON response
-	response := APIResponse{
-		Geofences: geofences,
-		TimeNS:    fmt.Sprint(elapsed),
+	if result == nil {
+		result = []Geofence{}
 	}
 
-	// Set JSON response header
 	w.Header().Set("Content-Type", "application/json")
 
-	// Send JSON response
+	response := APIResponse{
+		Geofences: result,
+		TimeNS:    fmt.Sprint(time.Since(start).Nanoseconds()),
+	}
+
 	json.NewEncoder(w).Encode(response)
 }
 
@@ -256,6 +326,19 @@ func createVehicle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, err = db.Exec(
+		`INSERT INTO vehicles (id, name, type)
+		 VALUES ($1, $2, $3)`,
+		vehicle.ID,
+		vehicle.Name,
+		vehicle.Type,
+	)
+
+	if err != nil {
+		http.Error(w, "Failed to save vehicle: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	vehicles = append(vehicles, vehicle)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -272,10 +355,42 @@ func createVehicle(w http.ResponseWriter, r *http.Request) {
 func getVehicles(w http.ResponseWriter, _ *http.Request) {
 	start := time.Now()
 
+	rows, err := db.Query(
+		`SELECT id, name, type FROM vehicles`,
+	)
+	if err != nil {
+		http.Error(w, "Failed to fetch vehicles", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	result := []Vehicle{}
+
+	for rows.Next() {
+		var vehicle Vehicle
+
+		err := rows.Scan(
+			&vehicle.ID,
+			&vehicle.Name,
+			&vehicle.Type,
+		)
+		if err != nil {
+			http.Error(w, "Failed to read vehicles", http.StatusInternalServerError)
+			return
+		}
+
+		result = append(result, vehicle)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read vehicles", http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 
 	response := map[string]interface{}{
-		"vehicles": vehicles,
+		"vehicles": result,
 		"time_ns":  fmt.Sprint(time.Since(start).Nanoseconds()),
 	}
 
@@ -305,6 +420,21 @@ func updateVehicleLocation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Save vehicle location
+	// Save vehicle location in PostgreSQL
+	_, err = db.Exec(
+		`INSERT INTO vehicle_locations (vehicle_id, latitude, longitude)
+     VALUES ($1, $2, $3)`,
+		location.VehicleID,
+		location.Latitude,
+		location.Longitude,
+	)
+
+	if err != nil {
+		http.Error(w, "Failed to save vehicle location: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Keep in memory for existing geofence detection
 	vehicleLocations = append(vehicleLocations, location)
 
 	// Detect geofence entry and exit
@@ -329,7 +459,6 @@ func updateVehicleLocation(w http.ResponseWriter, r *http.Request) {
 func getVehicleLocation(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
-	// Extract vehicle ID from URL
 	vehicleID := strings.TrimPrefix(r.URL.Path, "/vehicles/location/")
 
 	if vehicleID == "" {
@@ -337,13 +466,40 @@ func getVehicleLocation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Find locations belonging to this vehicle
-	var history []VehicleLocation
+	rows, err := db.Query(
+		`SELECT vehicle_id, latitude, longitude
+		 FROM vehicle_locations
+		 WHERE vehicle_id = $1
+		 ORDER BY created_at DESC`,
+		vehicleID,
+	)
+	if err != nil {
+		http.Error(w, "Failed to fetch vehicle locations", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
 
-	for _, location := range vehicleLocations {
-		if location.VehicleID == vehicleID {
-			history = append(history, location)
+	history := []VehicleLocation{}
+
+	for rows.Next() {
+		var location VehicleLocation
+
+		err := rows.Scan(
+			&location.VehicleID,
+			&location.Latitude,
+			&location.Longitude,
+		)
+		if err != nil {
+			http.Error(w, "Failed to read vehicle locations", http.StatusInternalServerError)
+			return
 		}
+
+		history = append(history, location)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read vehicle locations", http.StatusInternalServerError)
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -487,6 +643,20 @@ func configureAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, err = db.Exec(
+		`INSERT INTO alert_configs (category, event, enabled)
+     VALUES ($1, $2, $3)`,
+		config.Category,
+		config.Event,
+		config.Enabled,
+	)
+
+	if err != nil {
+		http.Error(w, "Failed to save alert configuration: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Keep in memory for existing alert detection logic
 	alertConfigs = append(alertConfigs, config)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -503,10 +673,47 @@ func configureAlert(w http.ResponseWriter, r *http.Request) {
 func getAlerts(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
+	rows, err := db.Query(
+		`SELECT id, vehicle_id, geofence_id, event, message, time_ns
+		 FROM alerts
+		 ORDER BY time_ns DESC`,
+	)
+	if err != nil {
+		http.Error(w, "Failed to fetch alerts", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	result := []Alert{}
+
+	for rows.Next() {
+		var alert Alert
+
+		err := rows.Scan(
+			&alert.ID,
+			&alert.VehicleID,
+			&alert.GeofenceID,
+			&alert.Event,
+			&alert.Message,
+			&alert.TimeNS,
+		)
+		if err != nil {
+			http.Error(w, "Failed to read alerts", http.StatusInternalServerError)
+			return
+		}
+
+		result = append(result, alert)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read alerts", http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 
 	response := map[string]interface{}{
-		"alerts":  alerts,
+		"alerts":  result,
 		"time_ns": fmt.Sprint(time.Since(start).Nanoseconds()),
 	}
 
@@ -520,7 +727,7 @@ func generateAlert(vehicleID string, geofence Geofence, event string) {
 			config.Enabled {
 
 			alert := Alert{
-				ID:         fmt.Sprintf("alert_%d", len(alerts)+1),
+				ID:         fmt.Sprintf("alert_%d", time.Now().UnixNano()),
 				VehicleID:  vehicleID,
 				GeofenceID: geofence.ID,
 				Event:      event,
@@ -531,6 +738,22 @@ func generateAlert(vehicleID string, geofence Geofence, event string) {
 				TimeNS: fmt.Sprint(time.Now().UnixNano()),
 			}
 
+			_, err := db.Exec(
+				`INSERT INTO alerts (id, vehicle_id, geofence_id, event, message, time_ns)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+				alert.ID,
+				alert.VehicleID,
+				alert.GeofenceID,
+				alert.Event,
+				alert.Message,
+				alert.TimeNS,
+			)
+
+			if err != nil {
+				fmt.Println("Failed to save alert:", err)
+				continue
+			}
+
 			alerts = append(alerts, alert)
 			broadcastAlert(alert)
 		}
@@ -539,11 +762,26 @@ func generateAlert(vehicleID string, geofence Geofence, event string) {
 
 func recordViolation(vehicleID string, geofence Geofence, event string) {
 	violation := Violation{
-		ID:         fmt.Sprintf("violation_%d", len(violations)+1),
+		ID:         fmt.Sprintf("violation_%d", time.Now().UnixNano()),
 		VehicleID:  vehicleID,
 		GeofenceID: geofence.ID,
 		Event:      event,
 		TimeNS:     fmt.Sprint(time.Now().UnixNano()),
+	}
+
+	_, err := db.Exec(
+		`INSERT INTO violations (id, vehicle_id, geofence_id, event, time_ns)
+		 VALUES ($1, $2, $3, $4, $5)`,
+		violation.ID,
+		violation.VehicleID,
+		violation.GeofenceID,
+		violation.Event,
+		violation.TimeNS,
+	)
+
+	if err != nil {
+		fmt.Println("Failed to save violation:", err)
+		return
 	}
 
 	violations = append(violations, violation)
@@ -571,37 +809,65 @@ func getViolationHistory(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 
-	// Apply filters
-	filtered := []Violation{}
+	// Count matching violations
+	var total int
 
-	for _, v := range violations {
-		if vehicleID != "" && v.VehicleID != vehicleID {
-			continue
-		}
-		if geofenceID != "" && v.GeofenceID != geofenceID {
-			continue
-		}
-		if event != "" && v.Event != event {
-			continue
-		}
+	err = db.QueryRow(
+		`SELECT COUNT(*) FROM violations
+		 WHERE ($1 = '' OR vehicle_id = $1)
+		 AND ($2 = '' OR geofence_id = $2)
+		 AND ($3 = '' OR event = $3)`,
+		vehicleID, geofenceID, event,
+	).Scan(&total)
 
-		filtered = append(filtered, v)
+	if err != nil {
+		http.Error(w, "Failed to count violations", http.StatusInternalServerError)
+		return
 	}
 
-	total := len(filtered)
+	// Fetch filtered and paginated violations
+	rows, err := db.Query(
+		`SELECT id, vehicle_id, geofence_id, event, time_ns
+		 FROM violations
+		 WHERE ($1 = '' OR vehicle_id = $1)
+		 AND ($2 = '' OR geofence_id = $2)
+		 AND ($3 = '' OR event = $3)
+		 ORDER BY time_ns DESC
+		 LIMIT $4 OFFSET $5`,
+		vehicleID, geofenceID, event, limit, (page-1)*limit,
+	)
 
-	// Apply pagination
-	startIndex := (page - 1) * limit
-	endIndex := startIndex + limit
-
-	if startIndex > total {
-		startIndex = total
+	if err != nil {
+		http.Error(w, "Failed to fetch violations", http.StatusInternalServerError)
+		return
 	}
-	if endIndex > total {
-		endIndex = total
+	defer rows.Close()
+
+	result := []Violation{}
+
+	for rows.Next() {
+		var violation Violation
+
+		err := rows.Scan(
+			&violation.ID,
+			&violation.VehicleID,
+			&violation.GeofenceID,
+			&violation.Event,
+			&violation.TimeNS,
+		)
+
+		if err != nil {
+			http.Error(w, "Failed to read violations", http.StatusInternalServerError)
+			return
+		}
+
+		result = append(result, violation)
 	}
 
-	result := filtered[startIndex:endIndex]
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read violations", http.StatusInternalServerError)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 
@@ -632,7 +898,7 @@ func testGeofence() {
 
 func enableCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "http://localhost:5173")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
@@ -653,18 +919,127 @@ func getAllVehicleLocations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rows, err := db.Query(
+		`SELECT vehicle_id, latitude, longitude
+		 FROM vehicle_locations
+		 ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		http.Error(w, "Failed to fetch vehicle locations", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	result := []VehicleLocation{}
+
+	for rows.Next() {
+		var location VehicleLocation
+
+		err := rows.Scan(
+			&location.VehicleID,
+			&location.Latitude,
+			&location.Longitude,
+		)
+		if err != nil {
+			http.Error(w, "Failed to read vehicle locations", http.StatusInternalServerError)
+			return
+		}
+
+		result = append(result, location)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read vehicle locations", http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 
 	response := map[string]interface{}{
-		"locations": vehicleLocations,
+		"locations": result,
 		"time_ns":   fmt.Sprint(time.Since(start).Nanoseconds()),
 	}
 
 	json.NewEncoder(w).Encode(response)
 }
 
-func main() {
+func loadGeofencesFromDB() {
+	rows, err := db.Query(
+		`SELECT id, name, category, coordinates FROM geofences`,
+	)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
 
+	geofences = []Geofence{}
+
+	for rows.Next() {
+		var geofence Geofence
+		var coordinatesJSON []byte
+
+		err := rows.Scan(
+			&geofence.ID,
+			&geofence.Name,
+			&geofence.Category,
+			&coordinatesJSON,
+		)
+		if err != nil {
+			panic(err)
+		}
+
+		err = json.Unmarshal(coordinatesJSON, &geofence.Coordinates)
+		if err != nil {
+			panic(err)
+		}
+
+		geofences = append(geofences, geofence)
+	}
+
+	if err := rows.Err(); err != nil {
+		panic(err)
+	}
+
+	fmt.Println("Geofences loaded:", len(geofences))
+}
+
+func loadAlertConfigsFromDB() {
+	rows, err := db.Query(
+		`SELECT category, event, enabled FROM alert_configs`,
+	)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+
+	alertConfigs = []AlertConfig{}
+
+	for rows.Next() {
+		var config AlertConfig
+
+		err := rows.Scan(
+			&config.Category,
+			&config.Event,
+			&config.Enabled,
+		)
+		if err != nil {
+			panic(err)
+		}
+
+		alertConfigs = append(alertConfigs, config)
+	}
+
+	if err := rows.Err(); err != nil {
+		panic(err)
+	}
+
+	fmt.Println("Alert configurations loaded:", len(alertConfigs))
+}
+
+func main() {
+	connectDatabase()
+	loadGeofencesFromDB()
+	loadAlertConfigsFromDB()
 	testGeofence()
 	// Register Geofence API
 	http.HandleFunc("/geofences", func(w http.ResponseWriter, r *http.Request) {

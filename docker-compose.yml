@@ -1,0 +1,41 @@
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: mapup-db
+    environment:
+      POSTGRES_USER: mapup
+      POSTGRES_PASSWORD: mapup_password
+      POSTGRES_DB: mapup_geofencing
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mapup -d mapup_geofencing"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    container_name: mapup-backend
+    environment:
+      DATABASE_URL: "host=db port=5432 user=mapup password=mapup_password dbname=mapup_geofencing sslmode=disable"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: mapup-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
